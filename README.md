@@ -62,6 +62,10 @@ ipawsClient
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.
 
+A map window opened by `map`, for an alert whose area is a circle:
+
+![ipawsClient map window: an alert's circle drawn over OpenStreetMap](docs/map-window.png)
+
 The alert feed (MQTT) and the grid-square lookup answer 44net (AMPRNet)
 addresses only, so the machine running the client needs a 44net connection;
 from any other address the lookup returns HTTP 403 and the broker does not
