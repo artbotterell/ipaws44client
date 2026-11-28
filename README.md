@@ -62,9 +62,13 @@ ipawsClient
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.
 
-A map window opened by `map`, for an alert whose area is a circle:
+Map windows opened by `map`: an alert whose area is a circle, and one that
+names only two counties, drawn from the server's county outlines:
 
-![ipawsClient map window: an alert's circle drawn over OpenStreetMap](docs/map-window.png)
+<p>
+<img src="docs/map-window.png" width="420" alt="ipawsClient map window: an alert's circle drawn over OpenStreetMap">
+<img src="docs/map-window-counties.png" width="420" alt="ipawsClient map window: Marion and Polk county outlines drawn over OpenStreetMap">
+</p>
 
 The alert feed (MQTT) and the grid-square lookup answer 44net (AMPRNet)
 addresses only, so the machine running the client needs a 44net connection;
