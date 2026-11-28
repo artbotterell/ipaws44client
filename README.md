@@ -54,7 +54,7 @@ ipawsClient
 The alert feed (MQTT) and the grid-square lookup answer 44net (AMPRNet)
 addresses only, so the machine running the client needs a 44net connection;
 from any other address the lookup returns HTTP 403 and the broker does not
-answer. The service's page, <https://ipaws.kd6o.ampr.org/>, is public; it describes
+answer. The service's page, <https://kd6o.ampr.org/ipaws/>, is public; it describes
 the alert feed and the grid-square lookup that the client uses, for anyone
 who wants to subscribe or query them directly.
 
