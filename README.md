@@ -21,7 +21,7 @@ The U.S. Public Broadcasting Service (PBS) publishes a realtime map of current
 IPAWS alerts nationwide at <https://warn.pbs.org>.
 
 ```
-ipawsClient [grid square ...] [xml|raw|--xml|--raw] [--server [http[s]://]HOST[:PORT]]
+ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
 ```
 
 ```bash
@@ -37,6 +37,10 @@ ipawsClient CM87vh raw
 ```
 
 ```bash
+ipawsClient CM87 CM88 map
+```
+
+```bash
 ipawsClient
 ```
 
@@ -47,6 +51,14 @@ ipawsClient
 - `xml`, `raw`, `--xml`, `--raw` (any one, any position): print each alert as
   the original CAP XML, byte for byte, digital signature intact. Without it,
   alerts print as pretty-printed JSON with the signature removed.
+- `map`, `--map` (any position): also open a map of each printed alert's area
+  in the default browser, a new tab per alert, on OpenStreetMap. It draws the
+  alert's own polygons and circles; an area with neither is drawn from the
+  county and forecast-zone outlines the server returns for its geocodes.
+  Statewide and nationwide alerts with no other area are not mapped. Each map
+  is an HTML file in the system temp folder (`ipawsClient-maps`), and its path
+  is reported on standard error. Without a grid square, every alert received
+  opens a tab.
 - `--server`: defaults to `ipaws.kd6o.ampr.org`. The lookup goes to
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.

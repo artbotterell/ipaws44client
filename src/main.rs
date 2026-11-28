@@ -1,10 +1,11 @@
-//! ipawsClient [grid square] [xml|raw|--xml|--raw] [--server [http[s]://]HOST[:PORT]]
+//! ipawsClient [grid square] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
 //!
 //! Looks the square up on the ipaws_on_44 gridsquare service, subscribes to
 //! its MQTT alert feed, and prints each alert that concerns the square; with
 //! no square, prints every alert.
 
 mod filter;
+mod map;
 mod seen;
 
 use std::collections::HashSet;
@@ -17,28 +18,32 @@ use serde_json::Value;
 
 const DEFAULT_SERVER: &str = "ipaws.kd6o.ampr.org";
 const SEPARATOR: &str = "------------------------------------------------------------------------";
-const USAGE: &str = "usage: ipawsClient [grid square ...] [xml|raw|--xml|--raw] [--server [http[s]://]HOST[:PORT]]
+const USAGE: &str = "usage: ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
 
 Prints IPAWS alerts that concern one or more 4- or 6-character Maidenhead grid
 squares, or every alert if no square is given, as pretty-printed JSON by
 default, or as the original CAP XML with xml/raw. Alerts are separated by a line
-of hyphens. --server defaults to ipaws.kd6o.ampr.org. The lookup goes to
-https://HOST[:PORT] unless http:// is given; MQTT is always HOST:1883.";
+of hyphens. With map, each alert printed also opens a map of its area in the
+default browser (OpenStreetMap). --server defaults to ipaws.kd6o.ampr.org. The
+lookup goes to https://HOST[:PORT] unless http:// is given; MQTT is always
+HOST:1883.";
 
 #[derive(Debug, PartialEq)]
 struct Args {
     squares: Vec<String>,
     raw: bool,
+    map: bool,
     server: String,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
-    let (mut squares, mut raw, mut server): (Vec<String>, bool, String) =
-        (Vec::new(), false, DEFAULT_SERVER.to_string());
+    let (mut squares, mut raw, mut map, mut server): (Vec<String>, bool, bool, String) =
+        (Vec::new(), false, false, DEFAULT_SERVER.to_string());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.to_ascii_lowercase().as_str() {
             "xml" | "raw" | "--xml" | "--raw" => raw = true,
+            "map" | "--map" => map = true,
             "--server" => server = it.next().ok_or("--server needs a host")?.clone(),
             s if s.starts_with('-') => return Err(format!("unknown option {a}")),
             _ => {
@@ -48,7 +53,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
         }
     }
-    Ok(Args { squares, raw, server })
+    Ok(Args { squares, raw, map, server })
 }
 
 /// "[http[s]://]host[:port]" -> (lookup base URL, MQTT host). HTTPS unless
@@ -191,8 +196,8 @@ fn main() {
             }
             Ok(Event::Incoming(Packet::Publish(p))) => {
                 let payload = &p.payload[..];
-                // Parse unless passing raw XML through unfiltered.
-                let alert = if args.raw && filtering.is_none() {
+                // Parse unless passing raw XML through unfiltered and unmapped.
+                let alert = if args.raw && filtering.is_none() && !args.map {
                     Value::Null
                 } else {
                     let parsed = if args.raw {
@@ -236,6 +241,12 @@ fn main() {
                 if let Some((_, seen)) = &mut filtering {
                     seen.insert(key);
                 }
+                if args.map {
+                    match map::show(&alert, &base) {
+                        Ok(path) => note(format!("map: {}", path.display())),
+                        Err(e) => note(format!("no map: {e}")),
+                    }
+                }
             }
             Ok(_) => {}
             Err(e) => {
@@ -257,14 +268,18 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let one = Args { squares: vec!["CM87vh".into()], raw: false, server: DEFAULT_SERVER.into() };
+        let one = Args { squares: vec!["CM87vh".into()], raw: false, map: false, server: DEFAULT_SERVER.into() };
         assert_eq!(p(&["CM87vh"]), Ok(one));
         for flag in ["xml", "raw", "--xml", "--raw", "XML", "--RAW"] {
             assert!(p(&["CM87vh", flag]).unwrap().raw, "{flag}");
             assert!(p(&[flag, "CM87vh"]).unwrap().raw, "{flag} first");
         }
         assert_eq!(p(&["CM87", "--server", "127.0.0.1"]).unwrap().server, "127.0.0.1");
-        let none = Args { squares: vec![], raw: false, server: DEFAULT_SERVER.into() };
+        for flag in ["map", "--map", "MAP"] {
+            let a = p(&["CM87vh", flag]).unwrap();
+            assert!(a.map && !a.raw && a.squares == ["CM87vh"], "{flag}");
+        }
+        let none = Args { squares: vec![], raw: false, map: false, server: DEFAULT_SERVER.into() };
         assert_eq!(p(&[]), Ok(none), "no arguments: every alert, as JSON");
         assert!(p(&["raw"]).unwrap().squares.is_empty());
         // Multiple grids now accepted, in order.

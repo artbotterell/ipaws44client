@@ -102,15 +102,15 @@ impl Square {
     }
 }
 
-fn arr(v: &Value) -> &[Value] {
+pub fn arr(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn strings(v: &Value) -> Vec<&str> {
+pub fn strings(v: &Value) -> Vec<&str> {
     arr(v).iter().filter_map(Value::as_str).collect()
 }
 
-fn latlon(pair: &str) -> Option<(f64, f64)> {
+pub fn latlon(pair: &str) -> Option<(f64, f64)> {
     let (lat, lon) = pair.split_once(',')?;
     Some((lat.trim().parse().ok()?, lon.trim().parse().ok()?))
 }
