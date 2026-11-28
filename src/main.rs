@@ -23,8 +23,8 @@ const USAGE: &str = "usage: ipawsClient [grid square ...] [xml|raw|--xml|--raw] 
 Prints IPAWS alerts that concern one or more 4- or 6-character Maidenhead grid
 squares, or every alert if no square is given, as pretty-printed JSON by
 default, or as the original CAP XML with xml/raw. Alerts are separated by a line
-of hyphens. With map, each alert printed also opens a map of its area in the
-default browser (OpenStreetMap). --server defaults to ipaws.kd6o.ampr.org. The
+of hyphens. With map, each alert printed also opens a window with a map of its
+area (OpenStreetMap); closing a window leaves the client running. --server defaults to ipaws.kd6o.ampr.org. The
 lookup goes to https://HOST[:PORT] unless http:// is given; MQTT is always
 HOST:1883.";
 
@@ -131,7 +131,7 @@ fn main() {
 
     // No square: pass everything, so no lookup and no memory of printed alerts.
     // No squares: pass everything, so no lookup and no memory of printed alerts.
-    let mut filtering = if args.squares.is_empty() {
+    let filtering = if args.squares.is_empty() {
         note(format!("v{} passing all alerts on {host}:1883 {topic}", env!("CARGO_PKG_VERSION")));
         None
     } else {
@@ -168,6 +168,34 @@ fn main() {
         Some((squares, seen::Seen::load(seen_path)))
     };
 
+    if !args.map {
+        run_feed(&args, &base, host, filtering, None);
+        return;
+    }
+    // Windows must run on the main thread; the feed runs on another and
+    // sends each alert's prepared map.
+    let host = host.to_string();
+    let viewport = eframe::egui::ViewportBuilder::default().with_visible(false);
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let started = eframe::run_native("ipawsClient", options, Box::new(move |cc| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = cc.egui_ctx.clone();
+        let app = map::App::new(rx);
+        std::thread::spawn(move || run_feed(&args, &base, &host, filtering, Some((tx, ctx))));
+        Ok(Box::new(app))
+    }));
+    if let Err(e) = started {
+        fail(1, format!("cannot open map windows: {e}"));
+    }
+}
+
+type Filtering = Option<(Vec<filter::Square>, seen::Seen)>;
+type Maps = Option<(std::sync::mpsc::Sender<map::MapAlert>, eframe::egui::Context)>;
+
+/// Subscribe and print matching alerts, forever; with maps, also send each
+/// printed alert's map to the window thread.
+fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps: Maps) {
+    let topic = if args.raw { "ipaws/cap/raw" } else { "ipaws/cap/json" };
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     let mut opts = MqttOptions::new(format!("ipawsClient-{}-{nanos}", std::process::id()), host, 1883);
     // Short keepalive so a stalled link is noticed quickly: the broker drops a
@@ -241,9 +269,14 @@ fn main() {
                 if let Some((_, seen)) = &mut filtering {
                     seen.insert(key);
                 }
-                if args.map {
-                    match map::show(&alert, &base) {
-                        Ok(path) => note(format!("map: {}", path.display())),
+                if let Some((tx, ctx)) = &maps {
+                    match map::prepare(&alert, base) {
+                        Ok(m) => {
+                            if tx.send(m).is_err() {
+                                exit(0); // windows gone
+                            }
+                            ctx.request_repaint();
+                        }
                         Err(e) => note(format!("no map: {e}")),
                     }
                 }

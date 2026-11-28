@@ -51,14 +51,13 @@ ipawsClient
 - `xml`, `raw`, `--xml`, `--raw` (any one, any position): print each alert as
   the original CAP XML, byte for byte, digital signature intact. Without it,
   alerts print as pretty-printed JSON with the signature removed.
-- `map`, `--map` (any position): also open a map of each printed alert's area
-  in the default browser, a new tab per alert, on OpenStreetMap. It draws the
-  alert's own polygons and circles; an area with neither is drawn from the
-  county and forecast-zone outlines the server returns for its geocodes.
-  Statewide and nationwide alerts with no other area are not mapped. Each map
-  is an HTML file in the system temp folder (`ipawsClient-maps`), and its path
-  is reported on standard error. Without a grid square, every alert received
-  opens a tab.
+- `map`, `--map` (any position): also open a window with a map of each printed
+  alert's area, one window per alert, on OpenStreetMap. It draws the alert's
+  own polygons and circles; an area with neither is drawn from the county and
+  forecast-zone outlines the server returns for its geocodes. Statewide and
+  nationwide alerts with no other area are not mapped. Closing a map window
+  leaves the client running. Needs a desktop session (on Linux, X11 or
+  Wayland).
 - `--server`: defaults to `ipaws.kd6o.ampr.org`. The lookup goes to
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.
@@ -133,8 +132,8 @@ Prebuilt programs are on the
 
 | File ends in | For |
 |---|---|
-| `x86_64-unknown-linux-musl.tar.gz` | Linux, 64-bit Intel/AMD (static; any distribution) |
-| `aarch64-unknown-linux-musl.tar.gz` | Linux, 64-bit ARM, e.g. Raspberry Pi OS 64-bit (static) |
+| `x86_64-unknown-linux-gnu.tar.gz` | Linux, 64-bit Intel/AMD (glibc 2.35 or later, e.g. Ubuntu 22.04+, Debian 12+) |
+| `aarch64-unknown-linux-gnu.tar.gz` | Linux, 64-bit ARM, e.g. Raspberry Pi OS 64-bit (glibc 2.35 or later) |
 | `aarch64-apple-darwin.tar.gz` | macOS, Apple Silicon |
 | `x86_64-apple-darwin.tar.gz` | macOS, Intel |
 | `x86_64-pc-windows-msvc.zip` | Windows, 64-bit |

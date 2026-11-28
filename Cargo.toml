@@ -11,7 +11,9 @@ name = "ipawsClient"
 path = "src/main.rs"
 
 [dependencies]
+eframe = "0.37"
 jcap = { git = "https://github.com/artbotterell/jcap" }
 rumqttc = { version = "0.25", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+walkers = "0.66"
