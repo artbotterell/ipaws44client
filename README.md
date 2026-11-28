@@ -14,6 +14,12 @@ alerts of all kinds. IPAWS is the primary source for wireless cellphone alerts
 and the Emergency Alert System on radio and television. This feed delivers
 alerts authenticated by FEMA within seconds of their issuance.
 
+The alerts are in the XML "Common Alerting Protocol" (CAP) format as specified
+at <https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html>.
+
+The U.S. Public Broadcasting Service (PBS) publishes a realtime map of current
+IPAWS alerts nationwide at <https://warn.pbs.org>.
+
 ```
 ipawsClient [grid square ...] [xml|raw|--xml|--raw] [--server [http[s]://]HOST[:PORT]]
 ```
