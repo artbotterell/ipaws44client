@@ -65,14 +65,6 @@ ipawsClient
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.
 
-Map windows opened by `map`: an alert whose area is a circle, and one that
-names only two counties, drawn from the server's county outlines:
-
-<p>
-<img src="docs/map-window.png" width="48%" alt="ipawsClient map window: an alert's circle drawn over OpenStreetMap">
-<img src="docs/map-window-counties.png" width="48%" alt="ipawsClient map window: Marion and Polk county outlines drawn over OpenStreetMap">
-</p>
-
 The alert feed (MQTT) and the grid-square lookup answer 44net (AMPRNet)
 addresses only, so the machine running the client needs a 44net connection;
 from any other address the lookup returns HTTP 403 and the broker does not
@@ -85,6 +77,8 @@ who wants to subscribe or query them directly.
 `ipawsClient gui` opens one window for watching alerts all day: the alerts in
 effect for your grids on the left, newest first; the selected alert's area on
 an OpenStreetMap map on the right; and its full text below.
+
+<img src="docs/gui-window.png" alt="ipawsClient watcher window: a Missing Child alert for Freestone County, Texas, selected, its area filled on the map and its text below">
 
 - **Grids**: type one or more grid squares and press Apply. Leave the field
   empty and press Apply to watch every alert nationwide. The choice is saved.
