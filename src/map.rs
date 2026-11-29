@@ -150,16 +150,17 @@ impl Window {
 pub fn draw(ui: &mut egui::Ui, alert: &MapAlert, memory: &mut MapMemory, (lat, lon): (f64, f64)) {
     TILES.with_borrow_mut(|tiles| {
         let tiles = tiles.get_or_insert_with(|| HttpTiles::with_options(OpenStreetMap, http_options(), ui.ctx().clone()));
-        Map::new(Some(tiles), memory, lat_lon(lat, lon)).show(ui, |ui, _, projector, _| {
+        Map::new(Some(tiles), memory, lat_lon(lat, lon)).zoom_with_ctrl(false).show(ui,|ui, _, projector, _| {
             let p = |lat: f64, lon: f64| -> Pos2 { projector.project(lat_lon(lat, lon)).to_pos2() };
             let painter = ui.painter();
             for ring in &alert.rings {
                 let pts: Vec<Pos2> = ring.iter().map(|&(lat, lon)| p(lat, lon)).collect();
+                painter.add(Shape::mesh(fill(&pts, RED.gamma_multiply(0.10))));
                 painter.add(Shape::closed_line(pts, Stroke::new(2.0, RED)));
             }
             for &(lat, lon, km) in &alert.circles {
                 let r = (km * 1000.0) as f32 * projector.scale_pixel_per_meter(lat_lon(lat, lon));
-                painter.circle(p(lat, lon), r, RED.gamma_multiply(0.15), Stroke::new(2.0, RED));
+                painter.circle(p(lat, lon), r, RED.gamma_multiply(0.10), Stroke::new(2.0, RED));
             }
             let rect = ui.max_rect();
             painter.text(rect.right_bottom() + egui::vec2(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM,
@@ -170,6 +171,16 @@ pub fn draw(ui: &mut egui::Ui, alert: &MapAlert, memory: &mut MapMemory, (lat, l
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
     });
+}
+
+/// A mesh filling the ring (which may be concave) with `color`.
+fn fill(ring: &[Pos2], color: Color32) -> egui::Mesh {
+    let mut m = egui::Mesh::default();
+    for &p in ring {
+        m.colored_vertex(p, color);
+    }
+    earcut::Earcut::new().earcut(ring.iter().map(|p| [p.x, p.y]), &[] as &[u32], &mut m.indices);
+    m
 }
 
 thread_local! {
@@ -271,6 +282,20 @@ mod tests {
         let rings = geojson_rings(&v);
         assert_eq!(rings.len(), 3);
         assert_eq!(rings[0][0], (37.0, -122.0), "[lon, lat] becomes (lat, lon)");
+    }
+
+    #[test]
+    fn fill_covers_concave_ring() {
+        // A U of area 5 starting at a tip (a convex fan from there overfills),
+        // closed by repeating the first point as CAP does.
+        let u = [(0., 2.), (0., 0.), (3., 0.), (3., 2.), (2., 2.), (2., 1.), (1., 1.), (1., 2.), (0., 2.)]
+            .map(|(x, y)| Pos2::new(x, y));
+        let m = fill(&u, RED);
+        let area: f32 = m.indices.chunks(3).map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos);
+            ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+        }).sum();
+        assert!((area - 5.0).abs() < 1e-4, "filled area {area}");
     }
 
     #[test]

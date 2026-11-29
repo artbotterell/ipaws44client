@@ -11,6 +11,7 @@ name = "ipawsClient"
 path = "src/main.rs"
 
 [dependencies]
+earcut = "0.4"
 eframe = "0.37"
 jcap = { git = "https://github.com/artbotterell/jcap" }
 notify-rust = "4.19"
