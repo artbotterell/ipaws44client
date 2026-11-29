@@ -78,7 +78,7 @@ who wants to subscribe or query them directly.
 effect for your grids on the left, newest first; the selected alert's area on
 an OpenStreetMap map on the right; and its full text below.
 
-<img src="docs/gui-window.png" alt="ipawsClient watcher window: a Missing Child alert for Freestone County, Texas, selected, its area filled on the map and its text below">
+<img src="docs/gui-window.png" alt="ipawsClient watcher window: a Los Angeles debris-flow evacuation warning selected, its area filled on the map and its text below">
 
 - **Grids**: type one or more grid squares and press Apply. Leave the field
   empty and press Apply to watch every alert nationwide. The choice is saved.
