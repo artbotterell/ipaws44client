@@ -7,6 +7,7 @@
 mod filter;
 mod map;
 mod seen;
+mod store;
 
 use std::collections::HashSet;
 use std::io::Write;
