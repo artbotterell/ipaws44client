@@ -124,7 +124,7 @@ the client reports each connection, and how long it was down before a
 reconnection:
 
 ```
-2026-10-02T06:20:02Z ipawsClient: v0.7.0 watching CM87 CM98 (9 counties across 2 squares) on ipaws.kd6o.ampr.org:1883 ipaws/cap/json
+2026-10-02T06:20:02Z ipawsClient: v0.7.1 watching CM87 CM98 (9 counties across 2 squares) on ipaws.kd6o.ampr.org:1883 ipaws/cap/json
 2026-10-02T06:20:02Z ipawsClient: connected to ipaws.kd6o.ampr.org:1883; subscribing to ipaws/cap/json
 2026-10-02T06:23:45Z ipawsClient: connection to ipaws.kd6o.ampr.org:1883: Network timeout; retrying
 2026-10-02T06:24:20Z ipawsClient: reconnected to ipaws.kd6o.ampr.org:1883 after 35 s; subscribing to ipaws/cap/json
