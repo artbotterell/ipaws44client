@@ -147,6 +147,16 @@ pub fn lookup_squares(base: &str, codes: &[String]) -> Result<(Vec<filter::Squar
     Ok((squares, counties.len()))
 }
 
+/// Does a filtered feed pass this alert? Not if already passed; yes if it
+/// concerns a square or updates/cancels an alert already passed; and, with
+/// `all_if_empty` (the window's grids were applied empty), every alert.
+fn passes(squares: &[filter::Square], all_if_empty: bool, alert: &Value, seen: &seen::Seen) -> bool {
+    !seen.contains(&seen::key(alert))
+        && ((all_if_empty && squares.is_empty())
+            || squares.iter().any(|sq| sq.matches(alert))
+            || seen::references(alert).iter().any(|r| seen.contains(r)))
+}
+
 /// How long the feed has been down, and whether the operator was told.
 #[derive(Default)]
 pub struct Downtime {
@@ -295,11 +305,13 @@ pub fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, s
     let stdout = std::io::stdout();
     let mut connected_once = false;
     let mut down_since: Option<std::time::Instant> = None;
+    let mut grids_applied = false; // the window has sent its grids (empty = all)
     for event in connection.iter() {
         if let Sink::Gui(g) = &sink {
             for squares in g.filters.try_iter() {
                 if let Some((current, _)) = &mut filtering {
                     *current = squares;
+                    grids_applied = true;
                 }
             }
         }
@@ -344,12 +356,7 @@ pub fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, s
                 };
                 let key = seen::key(&alert);
                 if let Some((squares, seen)) = &filtering {
-                    if seen.contains(&key) {
-                        continue; // already printed (e.g. redelivered)
-                    }
-                    if !squares.iter().any(|sq| sq.matches(&alert))
-                        && !seen::references(&alert).iter().any(|r| seen.contains(r))
-                    {
+                    if !passes(squares, grids_applied, &alert, seen) {
                         continue;
                     }
                 }
@@ -437,6 +444,17 @@ mod tests {
             let a = p(&["CM87vh", flag]).unwrap();
             assert!(a.gui && !a.map && a.squares == ["CM87vh"], "{flag}");
         }
+    }
+
+    #[test]
+    fn gui_pass_rule() {
+        let alert = serde_json::json!({"sender": "s", "identifier": "1", "info": []});
+        let empty = seen::Seen::load(None);
+        assert!(passes(&[], true, &alert, &empty), "grids applied empty: the whole national feed");
+        assert!(!passes(&[], false, &alert, &empty), "no grids applied yet: nothing");
+        let mut seen = seen::Seen::load(None);
+        seen.insert(seen::key(&alert));
+        assert!(!passes(&[], true, &alert, &seen), "already passed once");
     }
 
     #[test]

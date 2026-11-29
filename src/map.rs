@@ -20,10 +20,10 @@ const RED: Color32 = Color32::from_rgb(204, 0, 0);
 /// An alert ready to draw: outlines as rings of (lat, lon), circles as
 /// (lat, lon, radius km).
 pub struct MapAlert {
-    title: String,
-    label: String,
-    rings: Vec<Vec<(f64, f64)>>,
-    circles: Vec<(f64, f64, f64)>,
+    pub(crate) title: String,
+    pub(crate) label: String,
+    pub(crate) rings: Vec<Vec<(f64, f64)>>,
+    pub(crate) circles: Vec<(f64, f64, f64)>,
 }
 
 /// Rings and circles of the alert's own geometry, and the geocodes of areas
@@ -104,7 +104,7 @@ pub fn prepare(alert: &Value, base: &str) -> Result<MapAlert, String> {
 
 /// (south, west, north, east) of everything drawn; a circle counts as its
 /// bounding square.
-fn bounds(a: &MapAlert) -> (f64, f64, f64, f64) {
+pub(crate) fn bounds(a: &MapAlert) -> (f64, f64, f64, f64) {
     let pts = a.rings.iter().flatten().copied().chain(a.circles.iter().flat_map(|&(lat, lon, km)| {
         let (dlat, dlon) = (km / 111.0, km / (111.0 * lat.to_radians().cos().max(0.01)));
         [(lat - dlat, lon - dlon), (lat + dlat, lon + dlon)]
@@ -116,7 +116,7 @@ fn bounds(a: &MapAlert) -> (f64, f64, f64, f64) {
 
 /// Web Mercator zoom at which the bounds fill about 80% of a w x h window of
 /// 256-point tiles, capped at 16.
-fn fit_zoom((s, w, n, e): (f64, f64, f64, f64), (width, height): (f64, f64)) -> f64 {
+pub(crate) fn fit_zoom((s, w, n, e): (f64, f64, f64, f64), (width, height): (f64, f64)) -> f64 {
     let y = |lat: f64| (1.0 - lat.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0;
     let (fx, fy) = (((e - w) / 360.0).max(1e-9), (y(s) - y(n)).max(1e-9));
     (0.8 * width / (256.0 * fx)).log2().min((0.8 * height / (256.0 * fy)).log2()).clamp(1.0, 16.0)
@@ -141,30 +141,35 @@ impl Window {
             ui.label(&self.alert.label);
         });
         let mut memory = self.memory.lock().unwrap();
-        let (lat, lon) = self.center;
-        TILES.with_borrow_mut(|tiles| {
-            let tiles = tiles.get_or_insert_with(|| HttpTiles::with_options(OpenStreetMap, http_options(), ui.ctx().clone()));
-            Map::new(Some(tiles), &mut memory, lat_lon(lat, lon)).show(ui, |ui, _, projector, _| {
-                let p = |lat: f64, lon: f64| -> Pos2 { projector.project(lat_lon(lat, lon)).to_pos2() };
-                let painter = ui.painter();
-                for ring in &self.alert.rings {
-                    let pts: Vec<Pos2> = ring.iter().map(|&(lat, lon)| p(lat, lon)).collect();
-                    painter.add(Shape::closed_line(pts, Stroke::new(2.0, RED)));
-                }
-                for &(lat, lon, km) in &self.alert.circles {
-                    let r = (km * 1000.0) as f32 * projector.scale_pixel_per_meter(lat_lon(lat, lon));
-                    painter.circle(p(lat, lon), r, RED.gamma_multiply(0.15), Stroke::new(2.0, RED));
-                }
-                let rect = ui.max_rect();
-                painter.text(rect.right_bottom() + egui::vec2(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM,
-                    "© OpenStreetMap contributors", egui::FontId::proportional(12.0), Color32::BLACK);
-            });
-            // A finished download wakes only the root, so poll while tiles load.
-            if tiles.stats().in_progress > 0 {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-            }
-        });
+        draw(ui, &self.alert, &mut memory, self.center);
     }
+}
+
+/// The alert's area over OpenStreetMap tiles, filling `ui`: outlines and
+/// circles in red, with the tile attribution.
+pub fn draw(ui: &mut egui::Ui, alert: &MapAlert, memory: &mut MapMemory, (lat, lon): (f64, f64)) {
+    TILES.with_borrow_mut(|tiles| {
+        let tiles = tiles.get_or_insert_with(|| HttpTiles::with_options(OpenStreetMap, http_options(), ui.ctx().clone()));
+        Map::new(Some(tiles), memory, lat_lon(lat, lon)).show(ui, |ui, _, projector, _| {
+            let p = |lat: f64, lon: f64| -> Pos2 { projector.project(lat_lon(lat, lon)).to_pos2() };
+            let painter = ui.painter();
+            for ring in &alert.rings {
+                let pts: Vec<Pos2> = ring.iter().map(|&(lat, lon)| p(lat, lon)).collect();
+                painter.add(Shape::closed_line(pts, Stroke::new(2.0, RED)));
+            }
+            for &(lat, lon, km) in &alert.circles {
+                let r = (km * 1000.0) as f32 * projector.scale_pixel_per_meter(lat_lon(lat, lon));
+                painter.circle(p(lat, lon), r, RED.gamma_multiply(0.15), Stroke::new(2.0, RED));
+            }
+            let rect = ui.max_rect();
+            painter.text(rect.right_bottom() + egui::vec2(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM,
+                "© OpenStreetMap contributors", egui::FontId::proportional(12.0), Color32::BLACK);
+        });
+        // A finished download wakes only the root, so poll while tiles load.
+        if tiles.stats().in_progress > 0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    });
 }
 
 thread_local! {
