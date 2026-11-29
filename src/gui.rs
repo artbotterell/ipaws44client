@@ -81,6 +81,13 @@ fn arrive(store: &mut Store, alert: Value, now: u64) -> Option<String> {
     (store.apply(alert, now) == Outcome::Notify).then_some(key)
 }
 
+/// The map's original frame for an alert: centred on its area, zoomed to fit.
+fn framed(alert: &MapAlert) -> MapMemory {
+    let mut memory = MapMemory::default();
+    let _ = memory.set_zoom(map::fit_zoom(map::bounds(alert), MAP_SIZE));
+    memory
+}
+
 fn prune_selection(selected: &mut Option<String>, store: &Store) {
     if selected.as_deref().is_some_and(|k| !store.entries().iter().any(|e| e.key == k)) {
         *selected = None;
@@ -138,6 +145,9 @@ impl Watcher {
         if let Some(codes) = saved {
             w.apply_squares(codes);
         }
+        if let Some(key) = w.store.entries().first().map(|e| e.key.clone()) {
+            w.show(key); // the newest alert, still unread
+        }
         w
     }
 
@@ -169,6 +179,9 @@ impl Watcher {
 
     fn select(&mut self, key: String) {
         self.store.mark_read(&key);
+        if let Some(Ok(d)) = self.drawn.get_mut(&key) {
+            d.memory = framed(&d.alert); // undo any pan or zoom
+        }
         self.show(key);
     }
 
@@ -256,9 +269,7 @@ impl eframe::App for Watcher {
             self.drawing.remove(&key);
             let drawn = result.map(|alert| {
                 let (s, w, n, e) = map::bounds(&alert);
-                let mut memory = MapMemory::default();
-                let _ = memory.set_zoom(map::fit_zoom((s, w, n, e), MAP_SIZE));
-                Drawn { alert, memory, center: ((s + n) / 2.0, (w + e) / 2.0) }
+                Drawn { memory: framed(&alert), alert, center: ((s + n) / 2.0, (w + e) / 2.0) }
             });
             self.drawn.insert(key, drawn);
         }
@@ -450,6 +461,20 @@ mod tests {
         assert!(p.as_ref().unwrap().due(t + Duration::from_secs(30)), "retry after 30 s");
         assert!(!Pending::failed(&mut p, vec!["CM87".into()], t + Duration::from_secs(30)), "told only once");
         assert!(p.as_ref().unwrap().due(t + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn framing_undoes_pan_and_zoom() {
+        let alert = MapAlert { title: String::new(), label: String::new(),
+                               rings: vec![vec![(37.0, -122.0), (37.5, -122.0), (37.5, -121.5)]], circles: vec![] };
+        let mut memory = framed(&alert);
+        let fitted = memory.zoom();
+        memory.center_at(walkers::lat_lon(40.0, -100.0));
+        let _ = memory.set_zoom(3.0);
+        let memory = framed(&alert);
+        assert_eq!(memory.detached(), None, "centred on the alert again");
+        assert_eq!(memory.zoom(), fitted);
+        assert_eq!(fitted, map::fit_zoom(map::bounds(&alert), MAP_SIZE));
     }
 
     #[test]
