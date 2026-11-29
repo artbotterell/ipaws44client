@@ -4,6 +4,7 @@
 //! its MQTT alert feed, and prints each alert that concerns the square; with
 //! no square, prints every alert.
 
+mod alerting;
 mod filter;
 mod gui;
 mod map;

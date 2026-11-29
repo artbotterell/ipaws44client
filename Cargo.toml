@@ -13,7 +13,12 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.37"
 jcap = { git = "https://github.com/artbotterell/jcap" }
+notify-rust = "4.19"
+rodio = "0.23"
 rumqttc = { version = "0.25", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 walkers = "0.66"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
