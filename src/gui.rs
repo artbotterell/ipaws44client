@@ -17,6 +17,7 @@ use crate::store::{Outcome, Store, state_file};
 use crate::{Args, Downtime, FeedEvent, GuiSink, Sink, filter, lookup_squares, run_feed, seen};
 
 const TITLE: &str = "IPAWS alerts";
+const WINDOW_TITLE: &str = concat!("IPAWS_on_44 (", env!("CARGO_PKG_VERSION"), ")");
 const MAP_SIZE: (f64, f64) = (700.0, 450.0);
 
 fn now() -> u64 {
@@ -35,7 +36,7 @@ pub fn run(args: Args, base: String, host: String) {
             FreeConsole();
         }
     }
-    let viewport = ViewportBuilder::default().with_title(TITLE).with_inner_size([1100.0, 760.0]);
+    let viewport = ViewportBuilder::default().with_title(WINDOW_TITLE).with_inner_size([1100.0, 760.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let started = eframe::run_native(TITLE, options, Box::new(move |cc| {
         let (tx, rx) = channel();
@@ -274,7 +275,7 @@ impl eframe::App for Watcher {
             self.drawn.insert(key, drawn);
         }
         let unread = self.store.unread();
-        let title = if unread == 0 { TITLE.to_string() } else { format!("{TITLE} ({unread} unread)") };
+        let title = if unread == 0 { WINDOW_TITLE.to_string() } else { format!("{WINDOW_TITLE} ({unread} unread)") };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;
