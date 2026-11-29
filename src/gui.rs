@@ -75,6 +75,12 @@ impl Pending {
 }
 
 /// Drop the selection if its alert has left the list (expired, updated or cancelled).
+/// Apply an arriving alert; its key if it notifies, so it can be shown.
+fn arrive(store: &mut Store, alert: Value, now: u64) -> Option<String> {
+    let key = crate::seen::key(&alert);
+    (store.apply(alert, now) == Outcome::Notify).then_some(key)
+}
+
 fn prune_selection(selected: &mut Option<String>, store: &Store) {
     if selected.as_deref().is_some_and(|k| !store.entries().iter().any(|e| e.key == k)) {
         *selected = None;
@@ -163,6 +169,11 @@ impl Watcher {
 
     fn select(&mut self, key: String) {
         self.store.mark_read(&key);
+        self.show(key);
+    }
+
+    /// Select the alert and start drawing its map, leaving it unread.
+    fn show(&mut self, key: String) {
         if !self.drawn.contains_key(&key) && !self.drawing.contains_key(&key) {
             if let Some(e) = self.store.entries().iter().find(|e| e.key == key) {
                 let (tx, rx) = channel();
@@ -185,9 +196,10 @@ impl eframe::App for Watcher {
         for event in events {
             match event {
                 FeedEvent::Alert(alert) => {
-                    if self.store.apply(alert.clone(), t) == Outcome::Notify {
-                        let (title, body) = summary(&alert);
+                    let (title, body) = summary(&alert);
+                    if let Some(key) = arrive(&mut self.store, alert, t) {
                         self.notify(title, body, true, true);
+                        self.show(key);
                     }
                 }
                 FeedEvent::Connected => {
@@ -438,6 +450,17 @@ mod tests {
         assert!(p.as_ref().unwrap().due(t + Duration::from_secs(30)), "retry after 30 s");
         assert!(!Pending::failed(&mut p, vec!["CM87".into()], t + Duration::from_secs(30)), "told only once");
         assert!(p.as_ref().unwrap().due(t + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn notifying_arrival_is_shown() {
+        let mut store = Store::load(None, 0);
+        let alert = |id: &str, status: &str| json!({"sender": "s", "identifier": id, "msgType": "Alert",
+            "status": status, "sent": "2026-11-27T05:46:20Z", "info": [{"expires": "2099-01-01T00:00:00Z"}]});
+        assert_eq!(arrive(&mut store, alert("1", "Actual"), 1_795_758_380).as_deref(), Some("s,1"));
+        assert_eq!(arrive(&mut store, alert("2", "Test"), 1_795_758_381), None, "quiet: not shown");
+        assert_eq!(arrive(&mut store, alert("1", "Actual"), 1_795_758_382), None, "repeat: not shown");
+        assert!(store.entries().iter().find(|e| e.key == "s,1").unwrap().unread, "shown, still unread");
     }
 
     #[test]
