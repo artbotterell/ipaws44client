@@ -52,6 +52,35 @@ pub fn run(args: Args, base: String, host: String) {
     }
 }
 
+/// Saved grids whose lookup failed before they were ever applied: until one
+/// succeeds the feed passes nothing, so retry every 30 s.
+struct Pending {
+    codes: Vec<String>,
+    next: Instant,
+}
+
+impl Pending {
+    const RETRY: Duration = Duration::from_secs(30);
+
+    /// Record a failed lookup; true the first time, to tell the operator.
+    fn failed(slot: &mut Option<Pending>, codes: Vec<String>, now: Instant) -> bool {
+        let first = slot.is_none();
+        *slot = Some(Pending { codes, next: now + Self::RETRY });
+        first
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        now >= self.next
+    }
+}
+
+/// Drop the selection if its alert has left the list (expired, updated or cancelled).
+fn prune_selection(selected: &mut Option<String>, store: &Store) {
+    if selected.as_deref().is_some_and(|k| !store.entries().iter().any(|e| e.key == k)) {
+        *selected = None;
+    }
+}
+
 /// A selected alert's prepared map.
 struct Drawn {
     alert: MapAlert,
@@ -70,6 +99,7 @@ struct Watcher {
     squares_text: String,
     lookup: Option<(Vec<String>, Receiver<Result<Vec<filter::Square>, String>>)>,
     squares_error: Option<String>,
+    pending: Option<Pending>,
     connected: bool,
     downtime: Downtime,
     selected: Option<String>,
@@ -91,6 +121,7 @@ impl Watcher {
             squares: None,
             lookup: None,
             squares_error: None,
+            pending: None,
             connected: false,
             downtime,
             selected: None,
@@ -116,12 +147,15 @@ impl Watcher {
         self.lookup = Some((codes, rx));
     }
 
-    /// Notify off the UI thread (showing one can take a second or two); if
-    /// the notification cannot be shown, ask for the window's attention.
-    fn notify(&self, title: String, body: String, sound: bool) {
+    /// Notify off the UI thread (showing one can take a second or two). With
+    /// `urgent`, also ask for the window's attention (Dock bounce, taskbar
+    /// flash): macOS reports a notification as shown even when it is not
+    /// displayed, so this cannot wait for a failure.
+    fn notify(&self, title: String, body: String, sound: bool, urgent: bool) {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            if !crate::alerting::notify(&title, &body, sound) {
+            let shown = crate::alerting::notify(&title, &body, sound);
+            if urgent || !shown {
                 ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Critical));
             }
         });
@@ -153,13 +187,13 @@ impl eframe::App for Watcher {
                 FeedEvent::Alert(alert) => {
                     if self.store.apply(alert.clone(), t) == Outcome::Notify {
                         let (title, body) = summary(&alert);
-                        self.notify(title, body, true);
+                        self.notify(title, body, true, true);
                     }
                 }
                 FeedEvent::Connected => {
                     self.connected = true;
                     if let Some(d) = self.downtime.up(Instant::now()) {
-                        self.notify("IPAWS alert feed back".into(), format!("after {} s", d.as_secs()), false);
+                        self.notify("IPAWS alert feed back".into(), format!("after {} s", d.as_secs()), false, false);
                     }
                 }
                 FeedEvent::Down => {
@@ -170,14 +204,10 @@ impl eframe::App for Watcher {
         }
         if !self.connected && self.downtime.due(Instant::now()) {
             self.notify("IPAWS alert feed down".into(),
-                        "No connection for 2 minutes; alerts sent meanwhile are lost".into(), true);
+                        "No connection for 2 minutes; alerts sent meanwhile are lost".into(), true, true);
         }
-        if self.store.expire(t) {
-            let keys: Vec<&str> = self.store.entries().iter().map(|e| e.key.as_str()).collect();
-            if self.selected.as_deref().is_some_and(|k| !keys.contains(&k)) {
-                self.selected = None;
-            }
-        }
+        self.store.expire(t);
+        prune_selection(&mut self.selected, &self.store);
         if let Some((codes, rx)) = &self.lookup {
             if let Ok(result) = rx.try_recv() {
                 match result {
@@ -186,10 +216,25 @@ impl eframe::App for Watcher {
                         save_squares(codes);
                         self.squares = Some(codes.clone());
                         self.squares_error = None;
+                        self.pending = None;
                     }
-                    Err(e) => self.squares_error = Some(e),
+                    Err(e) => {
+                        if self.squares.is_none()
+                            && Pending::failed(&mut self.pending, codes.clone(), Instant::now())
+                        {
+                            self.notify("IPAWS alerts: grids not applied".into(),
+                                        format!("Watching nothing until the lookup succeeds; retrying every 30 s. {e}"),
+                                        false, true);
+                        }
+                        self.squares_error = Some(e);
+                    }
                 }
                 self.lookup = None;
+            }
+        }
+        if self.lookup.is_none() {
+            if let Some(codes) = self.pending.as_ref().filter(|p| p.due(Instant::now())).map(|p| p.codes.clone()) {
+                self.apply_squares(codes);
             }
         }
         let done: Vec<(String, Result<MapAlert, String>)> = self.drawing.iter()
@@ -218,6 +263,9 @@ impl eframe::App for Watcher {
         }
         if !self.connected {
             ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        if let Some(p) = &self.pending {
+            ctx.request_repaint_after(p.next.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -357,5 +405,37 @@ fn save_squares(squares: &[String]) {
         .and_then(|_| std::fs::write(&path, json!({"squares": squares}).to_string()));
     if let Err(e) = written {
         crate::note(format!("could not save {}: {e}", path.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_grids_retry_until_applied() {
+        let t = Instant::now();
+        let mut p: Option<Pending> = None;
+        assert!(Pending::failed(&mut p, vec!["CM87".into()], t), "first failure: tell the operator");
+        assert!(!p.as_ref().unwrap().due(t + Duration::from_secs(29)));
+        assert!(p.as_ref().unwrap().due(t + Duration::from_secs(30)), "retry after 30 s");
+        assert!(!Pending::failed(&mut p, vec!["CM87".into()], t + Duration::from_secs(30)), "told only once");
+        assert!(p.as_ref().unwrap().due(t + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn selection_follows_the_list() {
+        let mut store = Store::load(None, 0);
+        let alert = json!({"sender": "s", "identifier": "1", "msgType": "Alert", "status": "Actual",
+                           "sent": "2026-11-27T05:46:20Z", "info": [{"expires": "2099-01-01T00:00:00Z"}]});
+        store.apply(alert, 1_795_758_380);
+        let mut selected = Some("s,1".to_string());
+        prune_selection(&mut selected, &store);
+        assert_eq!(selected.as_deref(), Some("s,1"), "still listed");
+        let cancel = json!({"sender": "s", "identifier": "2", "msgType": "Cancel", "status": "Actual",
+                            "references": "s,1,2026-11-27T05:46:20Z", "info": []});
+        store.apply(cancel, 1_795_758_381);
+        prune_selection(&mut selected, &store);
+        assert_eq!(selected, None, "cancelled: nothing selected");
     }
 }

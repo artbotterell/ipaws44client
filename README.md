@@ -14,8 +14,9 @@ alerts of all kinds. IPAWS is the primary source for wireless cellphone alerts
 and the Emergency Alert System on radio and television. This feed delivers
 alerts authenticated by FEMA within seconds of their issuance.
 
-The alerts are in the XML "Common Alerting Protocol" (CAP) format as specified
-at <https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html>.
+The alerts follow the data structure of the "Common Alerting Protocol" (CAP) as
+specified at <https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html>,
+delivered by the relay as JSON; the original CAP XML is also available (`xml`).
 
 The U.S. Public Broadcasting Service (PBS) publishes a realtime map of current
 IPAWS alerts nationwide at <https://warn.pbs.org>.
@@ -188,13 +189,12 @@ xattr -d com.apple.quarantine ./ipawsClient
 xattr -dr com.apple.quarantine ./ipawsClient.app
 ```
 
-On Linux, the watcher window's beeps need the ALSA sound library
-(`libasound2`), present on desktop installations.
+On Linux, the watcher window plays its beeps with `paplay` (PulseAudio or
+PipeWire) or, failing that, `aplay` (ALSA), present on desktop installations.
 
 ## Building
 
-Needs Rust ([rustup.rs](https://rustup.rs)); on Linux also the ALSA headers
-(`sudo apt-get install libasound2-dev` on Debian and Ubuntu).
+Needs Rust ([rustup.rs](https://rustup.rs)).
 
 ```bash
 cargo install --git https://github.com/artbotterell/ipaws44client
