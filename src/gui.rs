@@ -25,6 +25,16 @@ fn now() -> u64 {
 
 /// Open the watcher window; returns when it is closed.
 pub fn run(args: Args, base: String, host: String) {
+    // Windows: started from a shortcut, the program owns a console window of
+    // its own; drop it. From a terminal, others share the console; keep it.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+        let mut ids = [0u32; 2];
+        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 {
+            FreeConsole();
+        }
+    }
     let viewport = ViewportBuilder::default().with_title(TITLE).with_inner_size([1100.0, 760.0]);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let started = eframe::run_native(TITLE, options, Box::new(move |cc| {

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=IPAWS alerts
+Comment=Watch IPAWS alerts for your grid squares
+Exec=ipawsClient gui
+Terminal=false
+Categories=Network;Utility;

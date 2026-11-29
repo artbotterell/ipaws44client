@@ -21,7 +21,7 @@ The U.S. Public Broadcasting Service (PBS) publishes a realtime map of current
 IPAWS alerts nationwide at <https://warn.pbs.org>.
 
 ```
-ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
+ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [gui|--gui] [--server [http[s]://]HOST[:PORT]]
 ```
 
 ```bash
@@ -58,6 +58,8 @@ ipawsClient
   nationwide alerts with no other area are not mapped. Closing a map window
   leaves the client running. Needs a desktop session (on Linux, X11 or
   Wayland).
+- `gui`, `--gui`: open the watcher window instead of printing (below). Grid
+  squares on the command line are not used; the window has its own.
 - `--server`: defaults to `ipaws.kd6o.ampr.org`. The lookup goes to
   `https://HOST[:PORT]`, with the certificate checked, unless `http://` is
   given; the MQTT broker is always `HOST:1883`.
@@ -76,6 +78,34 @@ from any other address the lookup returns HTTP 403 and the broker does not
 answer. The service's page, <https://kd6o.ampr.org/ipaws/>, is public; it describes
 the alert feed and the grid-square lookup that the client uses, for anyone
 who wants to subscribe or query them directly.
+
+## Watcher window (`gui`)
+
+`ipawsClient gui` opens one window for watching alerts all day: the alerts in
+effect for your grids on the left, newest first; the selected alert's area on
+an OpenStreetMap map on the right; and its full text below.
+
+- **Grids**: type one or more grid squares and press Apply. Leave the field
+  empty and press Apply to watch every alert nationwide. The choice is saved.
+- **Notifications**: each new alert or update for your grids brings a desktop
+  notification and three short beeps, and stays marked unread (bold, with the
+  count in the window title) until you select it. Tests and demonstrations
+  (SAME event codes `RWT`, `RMT`, `DMO`, `NPT`, or a status other than
+  `Actual`) are listed in grey without notifying. On macOS, allow
+  notifications when asked.
+- **Connection**: the line under the grids shows whether the feed is connected.
+  If it stays down for 2 minutes you get a notification (alerts sent meanwhile
+  are lost), and another, without beeps, when it comes back.
+- **Saved between sessions**: the alerts still in effect, their unread marks
+  and your grids, in the same folder as the command-line client's state
+  (`~/Library/Application Support/ipawsClient` on macOS, `%LOCALAPPDATA%` on
+  Windows, `~/.local/state` on Linux). Expired alerts leave the list on their
+  own; a Cancel removes the alert it cancels.
+
+To open it without a terminal: on macOS, `ipawsClient.app` from the macOS
+download; on Linux, copy `ipawsClient.desktop` to `~/.local/share/applications`
+(with `ipawsClient` on your `PATH`); on Windows, make a shortcut to
+`ipawsClient.exe` with the target `ipawsClient.exe gui`.
 
 ## Output
 
@@ -154,9 +184,17 @@ Settings > Privacy & Security.
 xattr -d com.apple.quarantine ./ipawsClient
 ```
 
+```bash
+xattr -dr com.apple.quarantine ./ipawsClient.app
+```
+
+On Linux, the watcher window's beeps need the ALSA sound library
+(`libasound2`), present on desktop installations.
+
 ## Building
 
-Needs Rust ([rustup.rs](https://rustup.rs)).
+Needs Rust ([rustup.rs](https://rustup.rs)); on Linux also the ALSA headers
+(`sudo apt-get install libasound2-dev` on Debian and Ubuntu).
 
 ```bash
 cargo install --git https://github.com/artbotterell/ipaws44client

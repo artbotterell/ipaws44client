@@ -39,7 +39,10 @@ jobs:
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             cp "$bin.exe" "$name/" && 7z a "$name.zip" "$name" > /dev/null && echo "ASSET=$name.zip" >> "$GITHUB_ENV"
           else
-            cp "$bin" "$name/" && tar czf "$name.tar.gz" "$name" && echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+            cp "$bin" "$name/"
+            if [[ "${{ matrix.target }}" == *apple* ]]; then packaging/make-app.sh "$bin" "$name"; fi
+            if [[ "${{ matrix.target }}" == *linux* ]]; then cp packaging/ipawsClient.desktop "$name/"; fi
+            tar czf "$name.tar.gz" "$name" && echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
       - uses: actions/upload-artifact@v4
         with:

@@ -1,4 +1,4 @@
-//! ipawsClient [grid square] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
+//! ipawsClient [grid square] [xml|raw|--xml|--raw] [map|--map] [gui|--gui] [--server [http[s]://]HOST[:PORT]]
 //!
 //! Looks the square up on the ipaws_on_44 gridsquare service, subscribes to
 //! its MQTT alert feed, and prints each alert that concerns the square; with
@@ -22,13 +22,14 @@ use serde_json::Value;
 
 const DEFAULT_SERVER: &str = "ipaws.kd6o.ampr.org";
 const SEPARATOR: &str = "------------------------------------------------------------------------";
-const USAGE: &str = "usage: ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [--server [http[s]://]HOST[:PORT]]
+const USAGE: &str = "usage: ipawsClient [grid square ...] [xml|raw|--xml|--raw] [map|--map] [gui|--gui] [--server [http[s]://]HOST[:PORT]]
 
 Prints IPAWS alerts that concern one or more 4- or 6-character Maidenhead grid
 squares, or every alert if no square is given, as pretty-printed JSON by
 default, or as the original CAP XML with xml/raw. Alerts are separated by a line
 of hyphens. With map, each alert printed also opens a window with a map of its
-area (OpenStreetMap); closing a window leaves the client running. --server defaults to ipaws.kd6o.ampr.org. The
+area (OpenStreetMap); closing a window leaves the client running. With gui,
+opens the alert watcher window instead of printing. --server defaults to ipaws.kd6o.ampr.org. The
 lookup goes to https://HOST[:PORT] unless http:// is given; MQTT is always
 HOST:1883.";
 
