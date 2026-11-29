@@ -5,6 +5,7 @@
 //! no square, prints every alert.
 
 mod filter;
+mod gui;
 mod map;
 mod seen;
 mod store;
@@ -12,7 +13,8 @@ mod store;
 use std::collections::HashSet;
 use std::io::Write;
 use std::process::exit;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rumqttc::{Client, Event, MqttOptions, Packet, QoS};
 use serde_json::Value;
@@ -30,21 +32,23 @@ lookup goes to https://HOST[:PORT] unless http:// is given; MQTT is always
 HOST:1883.";
 
 #[derive(Debug, PartialEq)]
-struct Args {
+pub struct Args {
     squares: Vec<String>,
     raw: bool,
     map: bool,
+    gui: bool,
     server: String,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
-    let (mut squares, mut raw, mut map, mut server): (Vec<String>, bool, bool, String) =
-        (Vec::new(), false, false, DEFAULT_SERVER.to_string());
+    let (mut squares, mut raw, mut map, mut gui, mut server) =
+        (Vec::new(), false, false, false, DEFAULT_SERVER.to_string());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.to_ascii_lowercase().as_str() {
             "xml" | "raw" | "--xml" | "--raw" => raw = true,
             "map" | "--map" => map = true,
+            "gui" | "--gui" => gui = true,
             "--server" => server = it.next().ok_or("--server needs a host")?.clone(),
             s if s.starts_with('-') => return Err(format!("unknown option {a}")),
             _ => {
@@ -54,7 +58,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
         }
     }
-    Ok(Args { squares, raw, map, server })
+    Ok(Args { squares, raw, map, gui, server })
 }
 
 /// "[http[s]://]host[:port]" -> (lookup base URL, MQTT host). HTTPS unless
@@ -120,6 +124,94 @@ fn fail(code: i32, msg: impl std::fmt::Display) -> ! {
     exit(code)
 }
 
+/// Decode and look up each square on the gridsquare service: the squares'
+/// filters and the number of distinct counties they cover.
+pub fn lookup_squares(base: &str, codes: &[String]) -> Result<(Vec<filter::Square>, usize), String> {
+    let mut squares = Vec::new();
+    let mut counties: HashSet<String> = HashSet::new();
+    for code in codes {
+        let bounds = filter::decode(code).map_err(|e| format!("{code:?} is not a Maidenhead square: {e}"))?;
+        let (status, body) = http_get(&format!("{base}/v1/squares/{}", code.trim()))
+            .map_err(|e| format!("lookup of {code} at {base} failed: {e}"))?;
+        let info: Value = serde_json::from_str(&body)
+            .map_err(|e| format!("lookup of {code} at {base} returned HTTP {status}, unreadable: {e}"))?;
+        if status != 200 {
+            return Err(format!("lookup of {code} at {base} returned HTTP {status}: {info}"));
+        }
+        let (fips, ugc) = (string_list(&info["fips"]), string_list(&info["ugc"]));
+        let partials = string_list(&info["same_partial"]); // absent from older servers: empty
+        counties.extend(fips.iter().cloned());
+        squares.push(filter::Square::new(bounds, &fips, &ugc, &partials));
+    }
+    Ok((squares, counties.len()))
+}
+
+/// How long the feed has been down, and whether the operator was told.
+#[derive(Default)]
+pub struct Downtime {
+    since: Option<Instant>,
+    warned: bool,
+}
+
+impl Downtime {
+    pub const WARN_AFTER: Duration = Duration::from_secs(120);
+
+    /// The feed is down; the first call of an outage starts the clock.
+    pub fn down(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+    }
+
+    /// True once per outage, when it reaches WARN_AFTER.
+    pub fn due(&mut self, now: Instant) -> bool {
+        match self.since {
+            Some(t) if !self.warned && now.duration_since(t) >= Self::WARN_AFTER => {
+                self.warned = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The feed is back: the outage's length, if the operator was warned of it.
+    pub fn up(&mut self, now: Instant) -> Option<Duration> {
+        let since = self.since.take()?;
+        std::mem::take(&mut self.warned).then(|| now.duration_since(since))
+    }
+
+    pub fn since(&self) -> Option<Instant> {
+        self.since
+    }
+}
+
+/// What the feed tells the watcher window.
+pub enum FeedEvent {
+    Alert(Value),
+    Connected,
+    Down,
+}
+
+/// The watcher window's end of the feed: events out, new squares in.
+pub struct GuiSink {
+    pub tx: Sender<FeedEvent>,
+    pub ctx: eframe::egui::Context,
+    pub filters: Receiver<Vec<filter::Square>>,
+}
+
+pub enum Sink {
+    Print(Maps),
+    Gui(GuiSink),
+}
+
+impl Sink {
+    /// Send to the window; false if it has gone.
+    fn send(&self, event: FeedEvent) -> bool {
+        let Sink::Gui(g) = self else { return true };
+        let sent = g.tx.send(event).is_ok();
+        g.ctx.request_repaint();
+        sent
+    }
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|a| a == "-h" || a == "--help") {
@@ -129,8 +221,12 @@ fn main() {
     let args = parse_args(&argv).unwrap_or_else(|e| fail(2, format!("{e}\n{USAGE}")));
     let (base, host) = split_server(&args.server).unwrap_or_else(|e| fail(2, format!("{e}\n{USAGE}")));
     let topic = if args.raw { "ipaws/cap/raw" } else { "ipaws/cap/json" };
+    if args.gui {
+        let host = host.to_string();
+        gui::run(args, base, host);
+        return;
+    }
 
-    // No square: pass everything, so no lookup and no memory of printed alerts.
     // No squares: pass everything, so no lookup and no memory of printed alerts.
     let filtering = if args.squares.is_empty() {
         note(format!("v{} passing all alerts on {host}:1883 {topic}", env!("CARGO_PKG_VERSION")));
@@ -140,29 +236,17 @@ fn main() {
         if seen_path.is_none() {
             note("no state directory; updates to earlier alerts won't be recognized");
         }
-        let mut squares = Vec::new();
-        let mut counties: HashSet<String> = HashSet::new();
         for code in &args.squares {
-            let bounds = filter::decode(code)
-                .unwrap_or_else(|e| fail(2, format!("{code:?} is not a Maidenhead square: {e}")));
-            let (status, body) = http_get(&format!("{base}/v1/squares/{}", code.trim()))
-                .unwrap_or_else(|e| fail(1, format!("lookup of {code} at {base} failed: {e}")));
-            let info: Value = serde_json::from_str(&body).unwrap_or_else(|e| {
-                fail(1, format!("lookup of {code} at {base} returned HTTP {status}, unreadable: {e}"))
-            });
-            if status != 200 {
-                fail(1, format!("lookup of {code} at {base} returned HTTP {status}: {info}"));
+            if let Err(e) = filter::decode(code) {
+                fail(2, format!("{code:?} is not a Maidenhead square: {e}"));
             }
-            let (fips, ugc) = (string_list(&info["fips"]), string_list(&info["ugc"]));
-            let partials = string_list(&info["same_partial"]); // absent from older servers: empty
-            counties.extend(fips.iter().cloned());
-            squares.push(filter::Square::new(bounds, &fips, &ugc, &partials));
         }
+        let (squares, counties) = lookup_squares(&base, &args.squares).unwrap_or_else(|e| fail(1, e));
         note(format!(
             "v{} watching {} ({} counties across {} square{}) on {host}:1883 {topic}",
             env!("CARGO_PKG_VERSION"),
             args.squares.join(" "),
-            counties.len(),
+            counties,
             args.squares.len(),
             if args.squares.len() == 1 { "" } else { "s" },
         ));
@@ -170,7 +254,7 @@ fn main() {
     };
 
     if !args.map {
-        run_feed(&args, &base, host, filtering, None);
+        run_feed(&args, &base, host, filtering, Sink::Print(None));
         return;
     }
     // Windows must run on the main thread; the feed runs on another and
@@ -182,7 +266,7 @@ fn main() {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = cc.egui_ctx.clone();
         let app = map::App::new(rx);
-        std::thread::spawn(move || run_feed(&args, &base, &host, filtering, Some((tx, ctx))));
+        std::thread::spawn(move || run_feed(&args, &base, &host, filtering, Sink::Print(Some((tx, ctx)))));
         Ok(Box::new(app))
     }));
     if let Err(e) = started {
@@ -194,8 +278,10 @@ type Filtering = Option<(Vec<filter::Square>, seen::Seen)>;
 type Maps = Option<(std::sync::mpsc::Sender<map::MapAlert>, eframe::egui::Context)>;
 
 /// Subscribe and print matching alerts, forever; with maps, also send each
-/// printed alert's map to the window thread.
-fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps: Maps) {
+/// printed alert's map to the window thread. With a GUI sink, nothing is
+/// printed: matching alerts and connection changes go to the watcher
+/// window, which sends back new squares (none yet: nothing matches).
+pub fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, sink: Sink) {
     let topic = if args.raw { "ipaws/cap/raw" } else { "ipaws/cap/json" };
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     let mut opts = MqttOptions::new(format!("ipawsClient-{}-{nanos}", std::process::id()), host, 1883);
@@ -209,6 +295,13 @@ fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps:
     let mut connected_once = false;
     let mut down_since: Option<std::time::Instant> = None;
     for event in connection.iter() {
+        if let Sink::Gui(g) = &sink {
+            for squares in g.filters.try_iter() {
+                if let Some((current, _)) = &mut filtering {
+                    *current = squares;
+                }
+            }
+        }
         match event {
             // Subscribe on every (re)connect: the session is clean.
             Ok(Event::Incoming(Packet::ConnAck(_))) => {
@@ -219,6 +312,9 @@ fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps:
                 };
                 connected_once = true;
                 note(format!("{how}; subscribing to {topic}"));
+                if !sink.send(FeedEvent::Connected) {
+                    return;
+                }
                 if let Err(e) = client.try_subscribe(topic, QoS::AtLeastOnce) {
                     note(format!("subscribe: {e}"));
                 }
@@ -256,6 +352,15 @@ fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps:
                         continue;
                     }
                 }
+                if let Sink::Gui(_) = &sink {
+                    if let Some((_, seen)) = &mut filtering {
+                        seen.insert(key);
+                    }
+                    if !sink.send(FeedEvent::Alert(alert)) {
+                        return;
+                    }
+                    continue;
+                }
                 let mut out = stdout.lock();
                 let written = if args.raw {
                     out.write_all(payload).and_then(|_| {
@@ -270,7 +375,7 @@ fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps:
                 if let Some((_, seen)) = &mut filtering {
                     seen.insert(key);
                 }
-                if let Some((tx, ctx)) = &maps {
+                if let Sink::Print(Some((tx, ctx))) = &sink {
                     match map::prepare(&alert, base) {
                         Ok(m) => {
                             if tx.send(m).is_err() {
@@ -284,6 +389,9 @@ fn run_feed(args: &Args, base: &str, host: &str, mut filtering: Filtering, maps:
             }
             Ok(_) => {}
             Err(e) => {
+                if down_since.is_none() && !sink.send(FeedEvent::Down) {
+                    return;
+                }
                 down_since.get_or_insert_with(std::time::Instant::now);
                 note(format!("connection to {host}:1883: {e}; retrying"));
                 std::thread::sleep(Duration::from_secs(5));
@@ -302,7 +410,7 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let one = Args { squares: vec!["CM87vh".into()], raw: false, map: false, server: DEFAULT_SERVER.into() };
+        let one = Args { squares: vec!["CM87vh".into()], raw: false, map: false, gui: false, server: DEFAULT_SERVER.into() };
         assert_eq!(p(&["CM87vh"]), Ok(one));
         for flag in ["xml", "raw", "--xml", "--raw", "XML", "--RAW"] {
             assert!(p(&["CM87vh", flag]).unwrap().raw, "{flag}");
@@ -313,7 +421,7 @@ mod tests {
             let a = p(&["CM87vh", flag]).unwrap();
             assert!(a.map && !a.raw && a.squares == ["CM87vh"], "{flag}");
         }
-        let none = Args { squares: vec![], raw: false, map: false, server: DEFAULT_SERVER.into() };
+        let none = Args { squares: vec![], raw: false, map: false, gui: false, server: DEFAULT_SERVER.into() };
         assert_eq!(p(&[]), Ok(none), "no arguments: every alert, as JSON");
         assert!(p(&["raw"]).unwrap().squares.is_empty());
         // Multiple grids now accepted, in order.
@@ -324,6 +432,29 @@ mod tests {
         assert_eq!(p(&["CM88", "CM87", "CM88"]).unwrap().squares, vec!["CM88", "CM87"]);
         assert!(p(&["CM87", "--bogus"]).is_err());
         assert!(p(&["CM87", "--server"]).is_err());
+        for flag in ["gui", "--gui", "GUI"] {
+            let a = p(&["CM87vh", flag]).unwrap();
+            assert!(a.gui && !a.map && a.squares == ["CM87vh"], "{flag}");
+        }
+    }
+
+    #[test]
+    fn downtime_rules() {
+        let t = std::time::Instant::now();
+        let s = |n: u64| t + Duration::from_secs(n);
+        let mut d = Downtime::default();
+        d.down(t);
+        assert!(!d.due(s(119)));
+        assert!(d.due(s(120)), "warn at 120 s");
+        assert!(!d.due(s(121)), "only once");
+        assert_eq!(d.up(s(125)), Some(Duration::from_secs(125)), "back after a warned outage, with its length");
+        d.down(s(200));
+        d.down(s(210)); // repeated errors keep the first instant
+        assert!(!d.due(s(319)) && d.due(s(320)), "measured from the first error");
+        let mut short = Downtime::default();
+        short.down(t);
+        assert!(!short.due(s(30)));
+        assert_eq!(short.up(s(30)), None, "a short outage is not announced");
     }
 
     #[test]
