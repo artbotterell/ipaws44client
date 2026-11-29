@@ -374,6 +374,13 @@ fn summary(alert: &Value) -> (String, String) {
     (title, areas.join("; "))
 }
 
+/// The trimmed value of the info block's first parameter named `name`, or "".
+fn parameter(info: &Value, name: &str) -> String {
+    info["parameter"].as_array().into_iter().flatten()
+        .find(|p| p["valueName"].as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case(name)))
+        .and_then(|p| p["value"].as_str()).unwrap_or("").trim().to_string()
+}
+
 fn text_pane(ui: &mut egui::Ui, alert: &Value) {
     let info = &alert["info"][0];
     let text = |v: &Value| v.as_str().unwrap_or("").trim().to_string();
@@ -381,8 +388,8 @@ fn text_pane(ui: &mut egui::Ui, alert: &Value) {
     ui.heading(title);
     ui.label(area);
     ui.weak(format!("Sent {} · expires {}", text(&alert["sent"]), text(&info["expires"])));
-    for field in ["senderName", "description", "instruction"] {
-        let t = text(&info[field]);
+    let texts = [text(&info["senderName"]), parameter(info, "CMAMtext"), text(&info["description"]), text(&info["instruction"])];
+    for t in texts {
         if !t.is_empty() {
             ui.add_space(6.0);
             ui.label(t);
@@ -411,6 +418,16 @@ fn save_squares(squares: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parameter_finds_cmamtext() {
+        let info = json!({"parameter": [
+            {"valueName": "CMAMlongtext", "value": "long"},
+            {"valueName": "CMAMtext", "value": " short "},
+        ]});
+        assert_eq!(parameter(&info, "CMAMtext"), "short");
+        assert_eq!(parameter(&json!({}), "CMAMtext"), "");
+    }
 
     #[test]
     fn saved_grids_retry_until_applied() {
