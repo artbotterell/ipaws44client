@@ -269,8 +269,8 @@ impl eframe::App for Watcher {
         for (key, result) in done {
             self.drawing.remove(&key);
             let drawn = result.map(|alert| {
-                let (s, w, n, e) = map::bounds(&alert);
-                Drawn { memory: framed(&alert), alert, center: ((s + n) / 2.0, (w + e) / 2.0) }
+                let center = map::center(map::bounds(&alert));
+                Drawn { memory: framed(&alert), alert, center }
             });
             self.drawn.insert(key, drawn);
         }

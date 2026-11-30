@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke, ViewportBuilder, ViewportCommand, ViewportId};
 use serde_json::Value;
-use walkers::{HttpOptions, HttpTiles, Map, MapMemory, Tiles, lat_lon, sources::OpenStreetMap};
+use walkers::{HttpOptions, HttpTiles, Map, MapMemory, Tile, TileId, Tiles, lat_lon, sources::OpenStreetMap};
 
 use crate::filter::{arr, latlon, strings};
 
@@ -109,9 +109,71 @@ pub(crate) fn bounds(a: &MapAlert) -> (f64, f64, f64, f64) {
         let (dlat, dlon) = (km / 111.0, km / (111.0 * lat.to_radians().cos().max(0.01)));
         [(lat - dlat, lon - dlon), (lat + dlat, lon + dlon)]
     }));
-    pts.fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, (lat, lon)| {
-        (b.0.min(lat), b.1.min(lon), b.2.max(lat), b.3.max(lon))
-    })
+    let (mut s, mut n, mut lons) = (f64::MAX, f64::MIN, Vec::new());
+    for (lat, lon) in pts {
+        (s, n) = (s.min(lat), n.max(lat));
+        lons.push(lon);
+    }
+    // The narrowest span covering every longitude starts after the widest gap
+    // between them; if that gap is not the one across 180, east passes 180.
+    lons.sort_by(f64::total_cmp);
+    let (Some(&first), Some(&last)) = (lons.first(), lons.last()) else { return (s, f64::MAX, n, f64::MIN) };
+    let (_, i) = lons.windows(2).enumerate().map(|(i, p)| (p[1] - p[0], Some(i)))
+        .fold((first + 360.0 - last, None), |a, b| if b.0 > a.0 { b } else { a });
+    match i {
+        None => (s, first, n, last),
+        Some(i) => (s, lons[i + 1], n, lons[i] + 360.0),
+    }
+}
+
+/// The (lat, lon) centre of bounds, its longitude within -180..180.
+pub(crate) fn center((s, w, n, e): (f64, f64, f64, f64)) -> (f64, f64) {
+    let lon = (w + e) / 2.0;
+    ((s + n) / 2.0, if lon > 180.0 { lon - 360.0 } else { lon })
+}
+
+/// The tiles at `zoom` covering longitudes w..e (either may lie past 180) and
+/// latitudes n..s: each with its x wrapped onto the grid, and its unwrapped column.
+fn tiles_in(w: f64, e: f64, n: f64, s: f64, zoom: u8) -> Vec<(TileId, i64)> {
+    let count = 2f64.powi(zoom as i32);
+    let col = |lon: f64| ((lon + 180.0) / 360.0 * count).floor() as i64;
+    let row = |lat: f64| {
+        let y = (1.0 - lat.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0;
+        ((y * count).floor() as i64).clamp(0, count as i64 - 1)
+    };
+    let (rows, cols) = (row(n)..=row(s), col(w)..=col(e));
+    rows.flat_map(|y| cols.clone().map(move |c| {
+        (TileId { x: c.rem_euclid(count as i64) as u32, y: y as u32, zoom }, c)
+    })).collect()
+}
+
+/// (lat, lon) of the north-west corner of column `col`, row `row` at `zoom`.
+fn tile_corner(col: i64, row: i64, zoom: u8) -> (f64, f64) {
+    let count = 2f64.powi(zoom as i32);
+    let lat = (std::f64::consts::PI * (1.0 - 2.0 * row as f64 / count)).sinh().atan().to_degrees();
+    (lat, col as f64 / count * 360.0 - 180.0)
+}
+
+/// Draw the base map's tiles, repeating the world across 180 so an area
+/// spanning it has map on both sides (walkers' own tiles stop at the edge).
+fn draw_tiles(painter: &egui::Painter, projector: &walkers::Projector, tiles: &mut HttpTiles) {
+    let rect = projector.map_rect();
+    let (nw, se) = (projector.unproject(rect.left_top().to_vec2()), projector.unproject(rect.right_bottom().to_vec2()));
+    let zoom = projector.zoom().round().max(0.0) as u8;
+    let screen = |(lat, lon): (f64, f64)| projector.project(lat_lon(lat, lon)).to_pos2();
+    for (id, col) in tiles_in(nw.x(), se.x(), nw.y(), se.y(), zoom) {
+        if let Some(piece) = tiles.at(id) {
+            let Tile::Raster(texture) = piece.tile;
+            let r = egui::Rect::from_two_pos(screen(tile_corner(col, id.y as i64, zoom)),
+                screen(tile_corner(col + 1, id.y as i64 + 1, zoom)));
+            painter.image(texture.id(), r, piece.uv, Color32::WHITE);
+        }
+    }
+}
+
+/// `lon` moved by whole turns to lie within 180 degrees of `center`.
+fn near(lon: f64, center: f64) -> f64 {
+    lon + 360.0 * ((center - lon) / 360.0).round()
 }
 
 /// Web Mercator zoom at which the bounds fill about 80% of a w x h window of
@@ -150,9 +212,10 @@ impl Window {
 pub fn draw(ui: &mut egui::Ui, alert: &MapAlert, memory: &mut MapMemory, (lat, lon): (f64, f64)) {
     TILES.with_borrow_mut(|tiles| {
         let tiles = tiles.get_or_insert_with(|| HttpTiles::with_options(OpenStreetMap, http_options(), ui.ctx().clone()));
-        Map::new(Some(tiles), memory, lat_lon(lat, lon)).zoom_with_ctrl(false).show(ui,|ui, _, projector, _| {
-            let p = |lat: f64, lon: f64| -> Pos2 { projector.project(lat_lon(lat, lon)).to_pos2() };
+        Map::new(None, memory, lat_lon(lat, lon)).zoom_with_ctrl(false).show(ui,|ui, _, projector, _| {
+            let p = |lat: f64, x: f64| -> Pos2 { projector.project(lat_lon(lat, near(x, lon))).to_pos2() };
             let painter = ui.painter();
+            draw_tiles(painter, projector, tiles);
             for ring in &alert.rings {
                 let pts: Vec<Pos2> = ring.iter().map(|&(lat, lon)| p(lat, lon)).collect();
                 painter.add(Shape::mesh(fill(&pts, RED.gamma_multiply(0.10))));
@@ -224,7 +287,7 @@ impl eframe::App for App {
             let mut memory = MapMemory::default();
             let _ = memory.set_zoom(fit_zoom((s, w, n, e), (SIZE[0] as f64, SIZE[1] as f64 - 80.0)));
             self.next += 1;
-            let center = ((s + n) / 2.0, (w + e) / 2.0);
+            let center = center((s, w, n, e));
             let win = Window { alert, center, memory: Mutex::new(memory), closed: AtomicBool::new(false) };
             self.windows.push((ViewportId::from_hash_of(("alert", self.next)), Arc::new(win)));
             changed = true;
@@ -310,5 +373,30 @@ mod tests {
         assert!(fit_zoom(bounds(&state), (900.0, 620.0)) < 6.0);
         let dot = a(vec![], vec![(40.0, -100.0, 0.001)]);
         assert_eq!(fit_zoom(bounds(&dot), (900.0, 620.0)), 16.0, "capped");
+    }
+
+    #[test]
+    fn bounds_span_the_date_line() {
+        // Aleutian zones either side of 180: Attu at +172..+179.8, Adak..Pribilofs at -179.2..-169.5.
+        let aleutians = MapAlert { title: String::new(), label: String::new(), circles: vec![], rings: vec![
+            vec![(52.5, 172.4), (53.0, 179.8), (52.5, 179.8)],
+            vec![(51.5, -179.2), (57.5, -169.5), (51.5, -169.5)],
+        ]};
+        let b = bounds(&aleutians);
+        assert_eq!(b, (51.5, 172.4, 57.5, -169.5 + 360.0), "west edge at Attu, east edge past 180");
+        let (lat, lon) = center(b);
+        assert!((lat - 54.5).abs() < 1e-9 && (lon - -178.55).abs() < 1e-9, "centred on the line, got {lon}");
+        assert!(fit_zoom(b, (900.0, 620.0)) > 3.0, "about 18 degrees wide, not the whole world");
+        assert_eq!(near(175.0, -178.55), -185.0, "far-side points move next to the centre");
+        assert_eq!(near(-170.0, -178.55), -170.0);
+    }
+
+    #[test]
+    fn tiles_wrap_across_the_date_line() {
+        let t = |x, y| TileId { x, y, zoom: 3 };
+        // Zoom 3: 8 columns of 45 degrees; 50-60N is row 2.
+        assert_eq!(tiles_in(170.0, 190.0, 60.0, 50.0, 3), vec![(t(7, 2), 7), (t(0, 2), 8)], "east past 180");
+        assert_eq!(tiles_in(-190.0, -170.0, 60.0, 50.0, 3), vec![(t(7, 2), -1), (t(0, 2), 0)], "west past -180");
+        assert_eq!(tiles_in(-10.0, 10.0, 89.0, -89.0, 0), vec![(TileId { x: 0, y: 0, zoom: 0 }, 0)], "poles clamp");
     }
 }
