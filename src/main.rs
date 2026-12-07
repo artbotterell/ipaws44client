@@ -1,6 +1,6 @@
 //! ipawsClient [grid square] [xml|raw|--xml|--raw] [map|--map] [gui|--gui] [--server [http[s]://]HOST[:PORT]]
 //!
-//! Looks the square up on the ipaws_on_44 gridsquare service, subscribes to
+//! Looks the square up on the IPAWS on 44Net gridsquare service, subscribes to
 //! its MQTT alert feed, and prints each alert that concerns the square; with
 //! no square, prints every alert.
 

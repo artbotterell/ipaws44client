@@ -17,7 +17,7 @@ use crate::store::{Outcome, Store, state_file};
 use crate::{Args, Downtime, FeedEvent, GuiSink, Sink, filter, lookup_squares, run_feed, seen};
 
 const TITLE: &str = "IPAWS alerts";
-const WINDOW_TITLE: &str = concat!("IPAWS_on_44 (", env!("CARGO_PKG_VERSION"), ")");
+const WINDOW_TITLE: &str = concat!("IPAWS on 44Net (", env!("CARGO_PKG_VERSION"), ")");
 const MAP_SIZE: (f64, f64) = (700.0, 450.0);
 
 fn now() -> u64 {

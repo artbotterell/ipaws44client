@@ -1,6 +1,6 @@
 # ipawsClient
 
-Command-line client for the **ipaws_on_44** alert relay on 44net (AMPRNet).
+Command-line client for the **IPAWS on 44Net** alert relay (AMPRNet).
 Give it one or more Maidenhead grid squares and it prints each public IPAWS
 emergency alert that concerns any of them, as it arrives.
 
